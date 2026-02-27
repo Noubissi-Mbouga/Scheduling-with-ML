@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IA Scheduling Service - SaaS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-50 font-sans">
+
+    <nav class="bg-teal-700 p-4 shadow-md text-white">
+        <div class="container mx-auto flex justify-between items-center">
+            <span class="font-bold text-xl">🚜  Scheduling Service</span>
+            <span class="text-sm bg-teal-800 px-3 py-1 rounded-full">Mode SaaS Actif</span>
+        </div>
+    </nav>
+
+    <main class="container mx-auto mt-8 p-4">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <div class="lg:col-span-1 bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                <h2 class="text-xl font-bold text-slate-800 mb-4">Configuration</h2>
+                
+                <div class="mb-6">
+                    <label class="block text-sm font-medium text-slate-600 mb-1">Ressources (R)</label>
+                    <input type="number" id="resource_r" value="2" min="1" 
+                           class="w-full border border-slate-300 rounded-lg p-2 focus:ring-2 focus:ring-teal-500 outline-none">
+                </div>
+
+                <div id="tasks-list" class="space-y-3 mb-6">
+                    <h3 class="font-semibold text-slate-700 flex justify-between">
+                        Tâches 
+                        <span class="text-xs text-slate-400">ID | Durée | Précédence</span>
+                    </h3>
+                    <div class="task-row flex gap-2">
+                        <input type="text" placeholder="T0" class="tid w-1/4 border border-slate-200 rounded p-2 text-sm bg-slate-50" value="T0" readonly>
+                        <input type="number" placeholder="H" class="tdur w-1/4 border border-slate-300 rounded p-2 text-sm" value="5">
+                        <input type="text" placeholder="Ex: T0" class="tpred w-1/2 border border-slate-300 rounded p-2 text-sm">
+                    </div>
+                </div>
+
+                <button onclick="addTask()" class="w-full mb-4 py-2 border-2 border-dashed border-teal-600 text-teal-600 rounded-lg font-medium hover:bg-teal-50 transition">
+                    + Ajouter une tâche
+                </button>
+
+                <button onclick="solve()" class="w-full py-3 bg-orange-500 text-white rounded-lg font-bold shadow-lg hover:bg-orange-600 transform hover:-translate-y-0.5 transition active:scale-95">
+                    🚀 Lancer l'IA
+                </button>
+            </div>
+
+            <div class="lg:col-span-2 space-y-6">
+                <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 min-h-[400px]">
+                    <h2 class="text-xl font-bold text-slate-800 mb-4">Planning Optimisé</h2>
+                    <canvas id="ganttChart"></canvas>
+                </div>
+                
+                <div id="results-table" class="hidden bg-white p-4 rounded-xl border border-slate-200">
+                    <h3 class="font-bold text-slate-700 mb-2">Détails du calcul</h3>
+                    <div id="log-output" class="text-sm text-slate-600 font-mono bg-slate-50 p-3 rounded"></div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        let taskCount = 1;
+        let ganttChart;
+
+        // Fonction pour ajouter dynamiquement une ligne
+        function addTask() {
+            const container = document.getElementById('tasks-list');
+            const div = document.createElement('div');
+            div.className = "task-row flex gap-2 animate-fadeIn";
+            div.innerHTML = `
+                <input type="text" class="tid w-1/4 border border-slate-200 rounded p-2 text-sm bg-slate-50" value="T${taskCount}" readonly>
+                <input type="number" class="tdur w-1/4 border border-slate-300 rounded p-2 text-sm" value="2">
+                <input type="text" placeholder="Ex: T${taskCount-1}" class="tpred w-1/2 border border-slate-300 rounded p-2 text-sm">
+            `;
+            container.appendChild(div);
+            taskCount++;
+        }
+
+        // Fonction pour envoyer les données à Django
+        async function solve() {
+            const rows = document.querySelectorAll('.task-row');
+            const durations = {};
+            const precedences = [];
+            const rValue = document.getElementById('resource_r').value;
+
+            rows.forEach(row => {
+                const id = row.querySelector('.tid').value;
+                const dur = parseInt(row.querySelector('.tdur').value);
+                const pred = row.querySelector('.tpred').value.trim();
+                
+                durations[id] = dur;
+                if (pred !== ""){
+                    // On peut gérer plusieurs précédences séparées par des virgules
+                    pred.split(',').forEach(p => {
+                        precedences.push([p.trim(), id]);
+                    });
+                }
+            });
+
+            // Requête AJAX vers ta vue Django
+            const response = await fetch('/solve/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': '{{ csrf_token }}' 
+                },
+                body: JSON.stringify({
+                    durations: durations,
+                    precedences: precedences,
+                    R: rValue
+                })
+            });
+
+            const result = await response.json();
+            renderGantt(result.schedule, durations);
+        }
+
+        
+        function renderGantt(schedule, durations) {
+            const ctx = document.getElementById('ganttChart').getContext('2d');
+    
+            // Si un graphique existe déjà, on le détruit pour le rafraîchir
+            if (ganttChart) {
+                ganttChart.destroy();
+            }
+
+            // Préparation des données pour Chart.js
+            const labels = Object.keys(schedule).sort((a, b) => parseInt(a.slice(1)) - parseInt(b.slice(1)));
+            const dataPoints = labels.map(tid => {
+                const start = schedule[tid];
+                const duration = durations[tid];
+                return [start, start + duration]; // Format [début, fin] pour barres flottantes
+            });
+
+            ganttChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Plage d\'exécution (h)',
+                        data: dataPoints,
+                        backgroundColor: 'rgba(13, 148, 136, 0.8)', // Couleur Teal-600 (identique à ton Beamer)
+                        borderColor: 'rgb(13, 148, 136)',
+                        borderWidth: 1,
+                        borderRadius: 5,
+                        borderSkipped: false,
+                    }]
+                },
+                options: {
+                    indexAxis: 'y', // Horizontal
+                    responsive: true,
+                    scales: {
+                        x: {
+                            title: { display: true, text: 'Temps (unités)' },
+                            min: 0,
+                            ticks: { stepSize: 1 }
+                        },
+                        y: {
+                            title: { display: true, text: 'Tâches' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let start = context.raw[0];
+                                    let end = context.raw[1];
+                                    return ` Début: ${start}h | Fin: ${end}h | Durée: ${end - start}h`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+
+    <style>
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-fadeIn { animation: fadeIn 0.3s ease-out; }
+    </style>
+</body>
+</html>
